@@ -10,8 +10,8 @@ from src.baselines.pipeline import (ALL_METHODS, HF_DP_METHODS,
                                      METHOD_SCORE_VERSIONS, VLLM_METHODS,
                                      run_hfdp_phase, run_vllm_phase)
 from src.baselines.pipeline.labeling import load_greedy
-from src.baselines.utils.answer_containment import (
-    ANSWER_CONTAINMENT_LABEL_VERSION,
+from src.baselines.utils.answer_judge import (
+    ANSWER_JUDGE_LABEL_VERSION,
 )
 from src.data.dataset_builder import load_from_jsonl
 from src.data.data_loader import SUPPORTED_DATASETS, load_dataset_by_name
@@ -52,7 +52,7 @@ def _existing_result(output_dir: Path, name: str,
             print(f"[warn] recomputing {name}: {scores_path} answer prompt "
                   "version differs")
             return None
-        if not all(row.get("label_version") == ANSWER_CONTAINMENT_LABEL_VERSION
+        if not all(row.get("label_version") == ANSWER_JUDGE_LABEL_VERSION
                    for row in rows):
             print(f"[warn] recomputing {name}: {scores_path} label version "
                   "differs")
@@ -114,6 +114,7 @@ def parse_args():
     ap.add_argument("--model_adapter", default=None,
                     help="optional PEFT LoRA adapter loaded on top of --model "
                          "for vLLM-backed eval-target baselines")
+    ap.add_argument("--judge_model", default="Qwen/Qwen2.5-32B-Instruct")
     ap.add_argument("--dataset", default="triviaqa", choices=SUPPORTED_DATASETS)
     ap.add_argument("--split", default="validation")
     ap.add_argument("--input_jsonl", default=None,

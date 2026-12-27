@@ -5,7 +5,7 @@ from typing import Dict, List
 
 from src.baselines.pipeline.common import METHOD_SCORE_VERSIONS, save_result
 from src.baselines.pipeline.labeling import (
-    label_answers_by_gold_containment,
+    label_with_judge,
     write_greedy,
 )
 from src.baselines.utils.prompt import build_qa_prompt
@@ -91,12 +91,12 @@ def run_hfdp_phase(args, questions: List[str], samples_meta: list,
                       batch_size=args.batch_size, dtype=args.dtype)
         greedy_answers = run_hf_dp(_greedy_worker, questions,
                                     nprocs=args.nprocs, extras=extras)
-        labels, labeled = label_answers_by_gold_containment(
+        labels, labeled = label_with_judge(
             args, questions, gold, greedy_answers)
         write_greedy(output_dir / "greedy.jsonl", samples_meta, questions,
                      greedy_answers, labels, labeled,
                      extra_fields=getattr(args, "result_context", {}))
-        print(f"[info] containment answer Acc: "
+        print(f"[info] judge answer Acc: "
               f"{sum(labels)/len(labels):.3f}")
 
     summary: Dict[str, dict] = {}
@@ -112,12 +112,12 @@ def run_hfdp_phase(args, questions: List[str], samples_meta: list,
         if name == "elical" and args.elical_answer_mode == "combined":
             print("[info] EliCal combined answer decode...")
             method_greedy = scorer.generate_answers(questions)
-            method_labels, labeled = label_answers_by_gold_containment(
+            method_labels, labeled = label_with_judge(
                 args, questions, gold, method_greedy)
             write_greedy(output_dir / "elical_greedy.jsonl", samples_meta,
                          questions, method_greedy, method_labels, labeled,
                          extra_fields=getattr(args, "result_context", {}))
-            print(f"[info] EliCal combined containment answer Acc: "
+            print(f"[info] EliCal combined judge answer Acc: "
                   f"{sum(method_labels)/len(method_labels):.3f}")
 
         scores = scorer.score(questions, greedy_answers=method_greedy)

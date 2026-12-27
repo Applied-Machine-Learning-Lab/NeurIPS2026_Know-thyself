@@ -15,7 +15,7 @@ import torch.distributed as dist
 import torch.nn.functional as F
 from peft import LoraConfig, PeftModel
 from torch.nn.parallel import DistributedDataParallel as DDP
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForCausalLM, AutoTokenizer, get_cosine_schedule_with_warmup
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
@@ -177,6 +177,10 @@ def _load_grouped_rows(args: argparse.Namespace,
                 f"stale FoK data_version for {adapter_id}, first qid={bad[0]}"
             )
         grouped[adapter_id] = rows
+    reference = [r["qid"] for r in grouped[schedule[0]]]
+    if len(set(reference)) != len(reference) or any(
+            [r["qid"] for r in group] != reference for group in grouped.values()):
+        raise ValueError("Each checkpoint must cover the same unique questions in order")
     return grouped
 
 
@@ -201,51 +205,31 @@ def _pad_batch(rows: List[dict], pad_id: int, device: torch.device) -> Dict[str,
     input_ids = []
     attention_mask = []
     labels = []
-    class_ids = []
     for row in rows:
         n = len(row["input_ids"])
         pad = max_len - n
         input_ids.append(row["input_ids"] + [pad_id] * pad)
         attention_mask.append(row["attention_mask"] + [0] * pad)
         labels.append(row["labels"] + [-100] * pad)
-        class_ids.append(int(row["is_correct"]))
     return {
         "input_ids": torch.tensor(input_ids, device=device, dtype=torch.long),
         "attention_mask": torch.tensor(attention_mask, device=device, dtype=torch.long),
         "labels": torch.tensor(labels, device=device, dtype=torch.long),
-        "class_ids": torch.tensor(class_ids, device=device, dtype=torch.long),
     }
 
 
-def _class_weights(rows: Iterable[dict]) -> Dict[int, float]:
-    counts = {0: 0, 1: 0}
-    for row in rows:
-        counts[int(row["is_correct"])] += 1
-    total = counts[0] + counts[1]
-    weights = {}
-    for cls in (0, 1):
-        weights[cls] = total / max(2 * counts[cls], 1)
-    return weights
-
-
-def _loss(logits: torch.Tensor, labels: torch.Tensor,
-          class_ids: torch.Tensor, weights: Dict[int, float]) -> torch.Tensor:
-    shift_logits = logits[:, :-1, :].contiguous()
-    shift_labels = labels[:, 1:].contiguous()
-    token_loss = F.cross_entropy(
-        shift_logits.view(-1, shift_logits.size(-1)),
-        shift_labels.view(-1),
-        ignore_index=-100,
-        reduction="none",
-    ).view(shift_labels.shape)
-    mask = shift_labels.ne(-100)
-    per_sample = (token_loss * mask).sum(dim=1) / mask.sum(dim=1).clamp_min(1)
-    sample_weights = torch.tensor(
-        [weights[int(cls)] for cls in class_ids.detach().cpu().tolist()],
-        device=per_sample.device,
-        dtype=per_sample.dtype,
-    )
-    return (per_sample * sample_weights).mean()
+def _loss(logits: torch.Tensor, labels: torch.Tensor, choice_ids: torch.Tensor):
+    """Equations 4–5. Each question contributes one normalized No/Yes decision."""
+    rows, positions = labels.ne(-100).nonzero(as_tuple=True)
+    if rows.numel() != labels.shape[0] or not torch.equal(
+            rows, torch.arange(labels.shape[0], device=rows.device)) or (positions == 0).any():
+        raise ValueError("Expected one decision token after each prompt")
+    targets = labels[rows, positions]
+    matches = targets[:, None] == choice_ids
+    if not matches.sum(dim=1).eq(1).all():
+        raise ValueError("Expected No or Yes as the decision token")
+    scores = logits[rows, positions - 1].index_select(1, choice_ids)
+    return F.cross_entropy(scores.float(), matches.long().argmax(dim=1))
 
 
 def _save_adapter(model, output_dir: Path, rank: int, adapter_name: str) -> None:
@@ -259,7 +243,7 @@ def _save_adapter(model, output_dir: Path, rank: int, adapter_name: str) -> None
         safe_serialization=True,
     )
     nested = output_dir / adapter_name
-    if nested.exists() and not (output_dir / "adapter_config.json").exists():
+    if nested.exists():
         for item in nested.iterdir():
             dst = output_dir / item.name
             if dst.exists():
@@ -280,9 +264,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--schedule", nargs="+", required=True)
     parser.add_argument("--method_version", required=True)
     parser.add_argument("--dtype", default="bfloat16")
-    parser.add_argument("--epochs", type=int, default=1)
-    parser.add_argument("--per_device_train_batch_size", type=int, default=8)
-    parser.add_argument("--learning_rate", type=float, default=2e-6)
+    parser.add_argument("--deepspeed", help="Path to the ZeRO-2 configuration")
+    parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--per_device_train_batch_size", type=int, default=1)
+    parser.add_argument("--learning_rate", type=float, default=1e-4)
     parser.add_argument("--lora_rank", type=int, default=16)
     parser.add_argument("--lora_alpha", type=int, default=32)
     parser.add_argument("--lora_dropout", type=float, default=0.0)
@@ -328,8 +313,12 @@ def main() -> None:
     tokenizer = AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
+    choices = [tokenizer.encode(t, add_special_tokens=False) for t in ("No", "Yes")]
+    if any(len(c) != 1 for c in choices) or choices[0] == choices[1]:
+        raise ValueError("Use a tokenizer with distinct single-token No and Yes")
+    choice_ids = torch.tensor([c[0] for c in choices], device=device)
     model, knowledge_map = _load_model(args, schedule, device)
-    if world > 1:
+    if world > 1 and not args.deepspeed:
         model = DDP(model, device_ids=[local_rank], find_unused_parameters=False)
 
     trainable = [
@@ -341,6 +330,21 @@ def main() -> None:
     optimizer = torch.optim.AdamW(trainable, lr=args.learning_rate)
 
     global_batch = args.per_device_train_batch_size * world
+    steps = sum(len(grouped[a]) // global_batch for a in schedule) * args.epochs
+    if any(len(grouped[a]) % global_batch or len(grouped[a]) != len(grouped[schedule[0]])
+           for a in schedule):
+        raise ValueError("Use equal checkpoint sizes divisible by the global batch size")
+    scheduler = get_cosine_schedule_with_warmup(optimizer, math.ceil(0.03 * steps), steps)
+    if args.deepspeed:
+        import deepspeed
+        config = json.loads(_repo_path(args.deepspeed).read_text())
+        config.update(train_batch_size=global_batch,
+                      train_micro_batch_size_per_gpu=args.per_device_train_batch_size,
+                      gradient_accumulation_steps=1, gradient_clipping=args.max_grad_norm,
+                      zero_allow_untested_optimizer=True)
+        config["zero_optimization"]["reduce_bucket_size"] = model.config.hidden_size ** 2
+        model, optimizer, _, scheduler = deepspeed.initialize(
+            model=model, optimizer=optimizer, lr_scheduler=scheduler, config=config)
     total_steps = 0
     for epoch in range(args.epochs):
         plan = _make_batch_plan(
@@ -362,23 +366,22 @@ def main() -> None:
                 active = [args.fok_adapter_name]
             else:
                 active = [knowledge_map[adapter_id], args.fok_adapter_name]
-            _active_adapters(model, active, args.fok_adapter_name)
+            _active_adapters(model.module if args.deepspeed else model, active, args.fok_adapter_name)
             batch = _pad_batch(rows, tokenizer.pad_token_id, device)
-            weights = _class_weights(grouped[adapter_id])
             outputs = model(
                 input_ids=batch["input_ids"],
                 attention_mask=batch["attention_mask"],
             )
-            loss = _loss(
-                outputs.logits,
-                batch["labels"],
-                batch["class_ids"],
-                weights,
-            )
-            optimizer.zero_grad(set_to_none=True)
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(trainable, args.max_grad_norm)
-            optimizer.step()
+            loss = _loss(outputs.logits, batch["labels"], choice_ids)
+            if args.deepspeed:
+                model.backward(loss)
+                model.step()
+            else:
+                optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(trainable, args.max_grad_norm)
+                optimizer.step()
+                scheduler.step()
             total_steps += 1
             if _main(rank) and (
                     total_steps == 1 or total_steps % args.logging_steps == 0):
@@ -391,17 +394,19 @@ def main() -> None:
 
     if world > 1:
         dist.barrier()
-    _save_adapter(model, output_dir, rank, args.fok_adapter_name)
+    _save_adapter(model.module if args.deepspeed else model, output_dir, rank, args.fok_adapter_name)
     if _main(rank):
         meta = {
             "method_version": args.method_version,
             "trainer": "kdelta_fok_lora_mixed",
             "batch_policy": "one_knowledge_checkpoint_per_batch_interleaved",
-            "loss_correction": "inverse_class_frequency_per_checkpoint",
+            "loss": "normalized_yes_no_cross_entropy",
+            "scheduler": "cosine", "warmup_ratio": 0.03,
             "model": args.model,
             "knowledge_lora_root": str(_repo_path(args.knowledge_lora_root)),
             "data_root": str(_repo_path(args.data_root)),
             "schedule": schedule,
+            "deepspeed": args.deepspeed,
             "epochs": args.epochs,
             "per_device_train_batch_size": args.per_device_train_batch_size,
             "world_size": world,

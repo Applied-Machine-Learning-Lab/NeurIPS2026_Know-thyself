@@ -208,7 +208,7 @@ def main() -> None:
         answer_for_eval = "" if abstain else answer
         answer_correct = int(contains_answer(answer_for_eval, query["answers"]))
         rows.append({
-            "qid": query["id"],
+            "qid": query.get("id", query.get("qid")),
             "question": query["question"],
             "answers": query["answers"],
             "primary_answer": query.get("primary_answer"),

@@ -22,7 +22,7 @@ EVAL_ROOT="$RESULT_ROOT/${RUN_NAME}_stage2"
 TRAJ_ROOT="$EVAL_ROOT/trajectory"
 mkdir -p "$TRAJ_ROOT"
 
-SCHEDULE=(base checkpoint-241 checkpoint-482 checkpoint-723 checkpoint-964 checkpoint-1205 final)
+source "$ROOT/scripts/knowledge_states.sh"
 
 idx=0
 for ADAPTER in "${SCHEDULE[@]}"; do
@@ -52,14 +52,15 @@ for ADAPTER in "${SCHEDULE[@]}"; do
     --dtype bfloat16
 done
 
-"$PY" - <<PY
+"$PY" - "${SCHEDULE[@]}" <<PY
+import sys
 import json
 from pathlib import Path
 from src.baselines.pipeline.common import compute_auroc, compute_threshold_metrics
 
 run = Path("$RUN")
 out = Path("$TRAJ_ROOT")
-schedule = ["base", "checkpoint-241", "checkpoint-482", "checkpoint-723", "checkpoint-964", "checkpoint-1205", "final"]
+schedule = sys.argv[1:]
 qid_split = {}
 for line in (run / "data/queries.jsonl").open():
     if line.strip():

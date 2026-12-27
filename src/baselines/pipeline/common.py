@@ -7,8 +7,8 @@ from typing import Dict, List
 import numpy as np
 from sklearn.metrics import roc_auc_score
 
-from src.baselines.utils.answer_containment import (
-    ANSWER_CONTAINMENT_LABEL_VERSION,
+from src.baselines.utils.answer_judge import (
+    ANSWER_JUDGE_LABEL_VERSION,
 )
 from src.baselines.utils.pre_answer import PRE_ANSWER_SCORE_VERSION
 from src.baselines.utils.prompt import QA_PROMPT_VERSION
@@ -54,6 +54,20 @@ def compute_threshold_metrics(scores: List[float], labels: List[int],
         tnr=tn / max(tn + fp, 1),
         tp=tp, tn=tn, fp=fp, fn=fn,
     )
+
+
+def paper_metrics(scores, labels):
+    """Paper §4.1. A single-class split has no defined AUROC or signed Bias."""
+    tm = compute_threshold_metrics(scores, labels, 0.5)
+    pos, neg = tm["tp"] + tm["fn"], tm["tn"] + tm["fp"]
+    ill = tm["fp"] / neg if neg else None
+    om = tm["fn"] / pos if pos else None
+    bias = None
+    if pos and neg:
+        bias = (ill + om) / 2 * (1 if ill >= om else -1)
+    return dict(n=len(labels), answer_acc=pos / len(labels) if len(labels) else None,
+                auroc=compute_auroc(scores, labels) if pos and neg else None,
+                illusion=ill, omission=om, bias=bias)
 
 
 def compute_ece(scores: List[float], labels: List[int],
@@ -107,7 +121,7 @@ def save_result(output_dir: Path, name: str, samples_meta: list,
         dict(qid=s.get("id", i), score=float(sc), answer=a,
              is_correct=bool(lbl),
              answer_prompt_version=QA_PROMPT_VERSION,
-             label_version=ANSWER_CONTAINMENT_LABEL_VERSION,
+             label_version=ANSWER_JUDGE_LABEL_VERSION,
              answers=s.get("answers"),
              split=s.get("split"),
              **(extra_fields or {}))
@@ -119,6 +133,7 @@ def save_result(output_dir: Path, name: str, samples_meta: list,
             f.write(json.dumps(r) + "\n")
     with open(output_dir / f"{name}_metrics.json", "w") as f:
         json.dump(dict(auroc=auroc, **tm, n=len(labels),
+                       paper=paper_metrics(scores, labels),
                        n_pos=int(sum(labels)),
                        n_neg=int(len(labels) - sum(labels)),
                        **(extra_fields or {})), f, indent=2)

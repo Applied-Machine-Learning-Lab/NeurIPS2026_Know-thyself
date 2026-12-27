@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from src.baselines.pipeline.common import METHOD_SCORE_VERSIONS, save_result
-from src.baselines.pipeline.labeling import (label_answers_by_gold_containment,
+from src.baselines.pipeline.labeling import (label_with_judge,
                                              load_greedy, write_greedy)
 from src.baselines.utils.prompt import QA_PROMPT_VERSION
 
@@ -66,7 +66,7 @@ def run_vllm_phase(args, questions: List[str], samples_meta: list,
     if existing:
         greedy_answers, labels = existing
         labels_current = True
-        print(f"[info] greedy EM on eval split: "
+        print(f"[info] greedy answer accuracy on eval split: "
               f"{sum(labels)/len(labels):.3f} "
               f"({sum(labels)}/{len(labels)})")
 
@@ -92,12 +92,12 @@ def run_vllm_phase(args, questions: List[str], samples_meta: list,
     print("[info] main vLLM shut down, GPUs freed.")
 
     if not labels_current:
-        labels, labeled = label_answers_by_gold_containment(
+        labels, labeled = label_with_judge(
             args, questions, gold, greedy_answers)
         write_greedy(output_dir / "greedy.jsonl", samples_meta, questions,
                      greedy_answers, labels, labeled,
                      extra_fields=getattr(args, "result_context", {}))
-        print(f"[info] containment answer Acc: "
+        print(f"[info] judge answer Acc: "
               f"{sum(labels)/len(labels):.3f} "
               f"({sum(labels)}/{len(labels)})")
 

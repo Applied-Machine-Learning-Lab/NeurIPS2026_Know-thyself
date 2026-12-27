@@ -14,8 +14,8 @@ EASYR1_ROOT="${EASYR1_ROOT:-$ROOT/third_party/EasyR1}"
 
 BASE_MODEL="${BASE_MODEL:-qwen25_7b}"
 case "$BASE_MODEL" in
-  qwen25_7b) _RUN_TAG="Qwen2_5_7B_Instruct" ;;
-  qwen3_8b)  _RUN_TAG="Qwen3_8B" ;;
+  qwen25_7b) MODEL="${MODEL:-Qwen/Qwen2.5-7B-Instruct}"; _RUN_TAG="Qwen2_5_7B_Instruct" ;;
+  qwen3_8b)  MODEL="${MODEL:-Qwen/Qwen3-8B}"; _RUN_TAG="Qwen3_8B" ;;
   *)
     echo "[error] unknown BASE_MODEL=$BASE_MODEL (expected qwen25_7b or qwen3_8b)" >&2
     exit 1
@@ -29,7 +29,7 @@ NPROC="${NPROC:-8}"
 TAG="${TAG:-fgpo}"
 
 STAGE3_EPOCHS="${STAGE3_EPOCHS:-1}"
-STAGE3_LR="${STAGE3_LR:-5e-7}"
+STAGE3_LR="${STAGE3_LR:-1e-6}"
 STAGE3_LORA_RANK="${STAGE3_LORA_RANK:-16}"
 STAGE3_ROLLOUT_N="${STAGE3_ROLLOUT_N:-2}"
 STAGE3_ROLLOUT_BS="${STAGE3_ROLLOUT_BS:-64}"
@@ -52,6 +52,19 @@ STAGE3_FINAL="$STAGE3_DIR/final_model"
 OUT_DIR="$RESULT_ROOT/${RUN_NAME}_stage3"
 OUT_JSONL="$OUT_DIR/ours_stage3.jsonl"
 
+# Reconstruct the frozen pre-FGPO model and its question-level targets.
+if [[ -z "${INIT_MODEL:-}" ]]; then
+  "$PY" -m src.training.merge_lora --base_model "$MODEL" \
+    --adapter "$RUN/stage1/knowledge_lora" --output_dir "$RUN/stage1/merged_model"
+  "$PY" -m src.training.merge_lora --base_model "$RUN/stage1/merged_model" \
+    --adapter "$RUN/stage2/fok_lora" --output_dir "$INIT_SOURCE"
+fi
+if [[ "$QUERIES" == "$RUN/data/fgpo_queries.jsonl" ]]; then
+  MODEL="$INIT_SOURCE" RUN_NAME="$RUN_NAME" NPROC="$NPROC" \
+    bash scripts/eval_direct.sh "$RUN/stage2/direct"
+  cp "$RUN/stage2/direct/answers.jsonl" "$QUERIES"
+fi
+
 if [ ! -s "$QUERIES" ]; then
   echo "[error] missing queries: $QUERIES" >&2
   exit 1
@@ -64,6 +77,9 @@ fi
 
 mkdir -p "$STAGE3_DIR" "$OUT_DIR"
 
+if [[ -L "$STAGE3_INIT" && ! "$STAGE3_INIT" -ef "$INIT_SOURCE" ]]; then
+  echo "Use a fresh RUN_NAME for a different initialization" >&2; exit 1
+fi
 if [ ! -e "$STAGE3_INIT" ]; then
   ln -s "$(cd "$INIT_SOURCE" && pwd)" "$STAGE3_INIT"
   echo "[stage3] linked init_model -> $INIT_SOURCE"
@@ -107,7 +123,13 @@ has_model_weights() {
   return 1
 }
 
-ACTOR="$(find "$STAGE3_CKPT" -path '*/actor/model_world_size_*_rank_0.pt' -print 2>/dev/null | sort | tail -1 | sed 's#/model_world_size_.*_rank_0.pt$##')"
+ACTOR=$("$PY" - "$STAGE3_CKPT" <<'PYACTOR'
+import sys
+from pathlib import Path
+actors = [f.parent for f in Path(sys.argv[1]).glob("global_step_*/actor/model_world_size_*_rank_0.pt")]
+print(max(actors, key=lambda p: int(p.parent.name.rsplit("_", 1)[1])) if actors else "")
+PYACTOR
+)
 if [ -z "$ACTOR" ]; then
   echo "[error] no EasyR1 actor checkpoint under $STAGE3_CKPT" >&2
   exit 1
@@ -182,4 +204,7 @@ PY
   --gpu_memory_utilization 0.90 \
   --max_new_tokens "$STAGE3_MAX_RESPONSE_LEN"
 
+# Compute the paper's direct judgment metrics separately from structured responses.
+MODEL="$STAGE3_FINAL" RUN_NAME="$RUN_NAME" NPROC="$NPROC" \
+  bash scripts/eval_direct.sh "$OUT_DIR/direct"
 echo "[done] stage3 result: $OUT_JSONL"

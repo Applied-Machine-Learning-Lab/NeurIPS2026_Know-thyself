@@ -4,9 +4,9 @@ import json
 from pathlib import Path
 from typing import List
 
-from src.baselines.utils.answer_containment import (
-    ANSWER_CONTAINMENT_LABEL_VERSION,
-    label_answers_by_containment,
+from src.baselines.utils.answer_judge import (
+    ANSWER_JUDGE_LABEL_VERSION,
+    judge_answers,
 )
 from src.baselines.utils.prompt import QA_PROMPT_VERSION
 
@@ -26,7 +26,7 @@ def greedy_current(rows: list[dict], questions: list[str],
     if expected_model is not None and not all(
             row.get("eval_model_path") == expected_model for row in rows):
         return False
-    return all(row.get("label_version") == ANSWER_CONTAINMENT_LABEL_VERSION
+    return all(row.get("label_version") == ANSWER_JUDGE_LABEL_VERSION
                for row in rows)
 
 
@@ -47,10 +47,15 @@ def load_greedy(path: Path, questions: list[str],
         [int(bool(row["is_correct"])) for row in rows]
 
 
-def label_answers_by_gold_containment(args, questions: List[str], gold: List,
+def label_with_judge(args, questions: List[str], gold: List,
                                       answers: List[str]):
-    print("[label] correctness by normalized answer containment")
-    labeled = label_answers_by_containment(gold, answers)
+    from src.baselines.utils.judge_runner import SingleVLLMJudge
+    judge = SingleVLLMJudge(model_path=args.judge_model, tp=args.nprocs, dtype=args.dtype,
+                            max_model_len=4096, gpu_memory_utilization=args.vllm_gpu_memory_utilization)
+    try:
+        labeled = judge_answers(judge, questions, gold, answers)
+    finally:
+        judge.shutdown()
     labels = [row.is_correct for row in labeled]
     return labels, labeled
 
@@ -70,10 +75,10 @@ def write_greedy(path: Path, samples_meta: list, questions: List[str],
                 split=s.get("split"),
                 answer=a,
                 is_correct=bool(lbl),
-                em=int(label.em),
-                f1=float(label.f1),
+                judge_yes_prob=label.yes_prob,
+                judge_no_prob=label.no_prob,
                 answer_prompt_version=QA_PROMPT_VERSION,
-                label_version=ANSWER_CONTAINMENT_LABEL_VERSION,
+                label_version=ANSWER_JUDGE_LABEL_VERSION,
                 **(extra_fields or {}),
             ), ensure_ascii=False) + "\n")
     tmp.replace(path)

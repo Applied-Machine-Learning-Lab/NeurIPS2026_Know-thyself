@@ -19,8 +19,8 @@ from src.baselines.pipeline.common import (
 from src.training.fok_data import FOK_SCORE_VERSION, build_fok_prompt
 
 
-YES_CHOICES = ["Yes", " Yes", "yes", " yes", "YES"]
-NO_CHOICES = ["No", " No", "no", " no", "NO"]
+YES_CHOICES = ["Yes"]
+NO_CHOICES = ["No"]
 
 
 def parse_args() -> argparse.Namespace:
@@ -180,6 +180,12 @@ def _write_metrics(rows: List[dict], path: Path) -> dict:
         "omission": 1.0 - tm["tpr"],
         "score_version": FOK_SCORE_VERSION,
     }
+    for split in ("train", "val"):
+        subset = [row for row in rows if row.get("split") == split]
+        if subset:
+            from src.baselines.pipeline.common import paper_metrics
+            metrics[split] = paper_metrics([r["score"] for r in subset],
+                                           [r["is_correct"] for r in subset])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(metrics, indent=2) + "\n")
     return metrics
@@ -217,6 +223,7 @@ def main() -> None:
         out_rows.append({
             "qid": row.get("qid") or row.get("id"),
             "question": row["question"],
+            "split": row.get("split"),
             "is_correct": int(bool(row["is_correct"])),
             "score": float(score),
             "answer": row.get("answer"),

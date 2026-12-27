@@ -506,7 +506,7 @@ def stage_judge_repairs(
                             located = locate_span(
                                 row["rollout"],
                                 repair["span"],
-                                expand_edges=not repair["is_correct"],
+                                expand_edges=False,
                             )
                             out["repair_span"] = located
                             n_located += int(located is not None)
@@ -609,7 +609,24 @@ def stage_build_tokenized_dataset(
                     row["rollout"], [], primary_answer)
 
             force_stop_label = False
-            if answer_present is not None and (
+            if label_policy == "answer_only":
+                # Eq. 1: keep the sampled context and supervise only the answer span.
+                span = row.get("repair_span")
+                if repair["is_correct"] and span is None and answer_present is not None:
+                    before, matched, _ = answer_present
+                    span = len(before), len(before) + len(matched)
+                if span is None:
+                    stats["dropped_span"] += 1
+                    continue
+                start, end = span
+                prefix = row["rollout"][:start]
+                repair_span_text = row["rollout"][start:end]
+                label_text = repair_span_text if repair["is_correct"] else primary_answer
+                if not label_text:
+                    stats["dropped_span"] += 1
+                    continue
+                target_text = label_text + row["rollout"][end:]
+            elif answer_present is not None and (
                     not repair["is_correct"] or
                     repair.get("can_stop_after_suffix") is False):
                 prefix, answer_phrase, _ = answer_present
@@ -829,7 +846,7 @@ def main() -> None:
     parser.add_argument("--input_jsonl", default=None,
                         help="explicit query JSONL; overrides dataset/split")
     parser.add_argument("--num_questions", type=int, default=5000)
-    parser.add_argument("--k", type=int, default=16)
+    parser.add_argument("--k", type=int, default=32)
     parser.add_argument("--max_seq_len", type=int, default=1024)
     parser.add_argument("--max_new_tokens", type=int, default=256)
     parser.add_argument("--policy_nprocs", type=int, default=8)
@@ -843,7 +860,7 @@ def main() -> None:
     parser.add_argument("--judge_gpu_memory_utilization", type=float, default=0.90)
     parser.add_argument("--output_dir", required=True)
     parser.add_argument("--label_policy", choices=OP_SSFT_LABEL_POLICIES,
-                        default="corrected_suffix_eos")
+                        default="answer_only")
     parser.add_argument("--include_original_sft", action="store_true")
     parser.add_argument("--original_queries_jsonl", default=None)
     parser.add_argument("--drop_correct_rollouts", action="store_true")

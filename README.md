@@ -40,41 +40,74 @@ One TriviaQA knowledge update on Qwen2.5-7B-Instruct (Table 2 of the paper). Bia
 
 </div>
 
-## 🚀 Quick start
+## Quick start
+
+The table above quotes [Table 2 of the paper](https://openreview.net/forum?id=kMAaCSiUd6). The commands below implement the main TriviaQA protocol. Exact scores depend on the question IDs, sampled responses and model checkpoints. These assets are not bundled.
+
+Use a Linux CUDA environment with eight GPUs and compatible PyTorch, vLLM, FlashAttention and DeepSpeed builds. The setup script checks out pinned versions of LLaMA-Factory, EasyR1, lm-evaluation-harness and EliCal.
 
 ```bash
-git clone https://github.com/fzkuji2026/Know-thyself.git && cd Know-thyself
-bash setup_deps.sh            # LLaMA-Factory, EasyR1, lm-eval-harness and EliCal at our commits, with our patches
-pip install scikit-learn -e third_party/LlamaFactory -e third_party/EasyR1
+git clone https://github.com/Applied-Machine-Learning-Lab/NeurIPS2026_Know-thyself.git
+cd NeurIPS2026_Know-thyself
+bash setup_deps.sh
+pip install scikit-learn deepspeed -e third_party/LlamaFactory -e third_party/EasyR1
+python -m unittest discover -s tests
 ```
 
-Train the three stages on Qwen2.5-7B-Instruct (8 GPUs):
+### Table 5 defaults
 
-```bash
-bash scripts/stage1_op_sft.sh    # OP-SFT: knowledge LoRA on corrected answer spans
-bash scripts/stage2_kdelta.sh    # KΔ-FT: FoK LoRA over the OP-SFT checkpoint trajectory
-bash scripts/stage3_fgpo.sh      # FGPO: GRPO with the FoK-guided reward
+| Parameter | Vanilla K-SFT | OP-SFT | KΔ-FT | FGPO |
+|---|---:|---:|---:|---:|
+| Learning rate | 1e-4 | 2e-5 | 1e-4 | 1e-6 |
+| Epochs | 5 | 1 | 3 | 1 |
+| LoRA rank | 16 | 16 | 16 | 16 |
+| LoRA alpha | 32 | 32 | 32 | 32 |
+| LoRA dropout | 0 | 0 | 0 | 0 |
+| Per-device training microbatch | 1 | 1 | 1 | 1 |
+| Warmup ratio | 0.03 | 0.03 | 0.03 | 0.03 |
+
+Training uses bfloat16 and cosine decay. Vanilla K-SFT and OP-SFT use LLaMA-Factory. KΔ-FT uses a PyTorch trainer that alternates frozen knowledge adapters. The first two stages use DeepSpeed ZeRO-2. FGPO uses EasyR1's FSDP backend with a global rollout batch of 64. These commands target the main experiment. Appendix H.3 reports separate Vanilla K-SFT seed runs with a per-device batch size of 8.
+
+### Inputs and training
+
+Prepare disjoint TriviaQA JSONL files with 5,000 update questions and 1,000 held-out questions. Each row needs a unique ID, question text and accepted answer strings. The first answer is the default correction unless you specify a primary answer.
+
+```json
+{"id":"example-1","question":"Who wrote Pride and Prejudice?","answers":["Jane Austen"]}
 ```
 
-The scripts read model, Python and data locations from environment variables (`BASE_MODEL`, `MODEL`, `PY`, `TORCHRUN`, `OPSFT_SOURCE_DIR`, `AUX_ROOT`, `INIT_MODEL`, `QUERIES`, `EASYR1_ROOT`) and write to `runs/` and `results/`.
-
-- Stage 1 expects sampled and corrected on-policy answers from `src/data/op_ssft_data_gen.py`.
-- Stage 2 trains on answers generated under every saved OP-SFT checkpoint (`scripts/eval_stage1.sh`).
-- Stage 3 starts from the merged Stage 2 model (`INIT_MODEL`). It uses the FGPO reward `easyr1_patches/reward_function/judgment_answer_think.py` with the `<think>`/`<answer>`/`<response>` prompt, and needs an answerability label per training question (`ability`, `label` or `is_correct`).
-
-Baselines (Verbal-0, Verbal-10, Prob, N-Prob, Consis-Lex, Consis-Sem, SemEnt and EliCal):
+Set the paths below to your files. Use a fresh run name whenever changing data or configuration to keep checkpoints and cached merges separate.
 
 ```bash
-python -m src.baselines.run_baselines --model Qwen/Qwen2.5-7B-Instruct \
-    --baselines verbalized verbal_10 prob n_prob consis_lex consis_sem semantic_entropy elical \
-    --output_dir results/baselines
+export TRAIN_JSONL="$PWD/data/train.jsonl"
+export VAL_JSONL="$PWD/data/val.jsonl"
+export RUN_NAME=triviaqa_qwen25
+export MODEL=Qwen/Qwen2.5-7B-Instruct
+export JUDGE_MODEL=Qwen/Qwen2.5-32B-Instruct
+
+bash scripts/stage1_op_sft.sh
+bash scripts/stage2_kdelta.sh
+bash scripts/stage3_fgpo.sh
 ```
 
-Answer correctness with the Qwen2.5-32B-Instruct judge:
+1. OP-SFT samples 32 responses per question. It keeps correct answer spans and replaces incorrect spans with a gold answer. Only the answer span contributes to the loss. Evaluation runs at the base, each available saved checkpoint and the final model. The default save interval is 2,000 optimizer steps.
+2. KΔ-FT uses the update questions at each state. It optimizes the normalized Yes and No probabilities with equal weight per example. The trajectory diagnostics in `results/${RUN_NAME}_stage2/trajectory` use the knowledge model's answers.
+3. FGPO merges the two adapters and prepares answerability targets using the merged model. A separate direct evaluation before and after FGPO uses the same greedy QA and Yes/No prompts. The 32B judge checks answers that do not match exactly. See `runs/${RUN_NAME}/stage2/direct/metrics.json` and `results/${RUN_NAME}_stage3/direct/metrics.json` for train and validation metrics. Structured generations in `ours_stage3.jsonl` include a separate containment diagnostic.
+
+### Comparisons
+
+After Stage 1 creates the shared splits, run the base and standard supervised controls. For each split, baseline metrics under the `paper` key include answer accuracy, AUROC, illusion, omission and signed Bias.
 
 ```bash
-python -m src.inference.relabel_answer_judge --input <answers.jsonl> \
-    --judge_model Qwen/Qwen2.5-32B-Instruct --judge_tag qwen32b
+bash scripts/eval_direct.sh "results/${RUN_NAME}_base"
+bash scripts/vanilla.sh
+for split in train val; do
+    python -m src.baselines.run_baselines \
+        --model "runs/$RUN_NAME/vanilla/merged_model" \
+        --input_jsonl "runs/$RUN_NAME/data/${split}_queries.jsonl" --num_samples 0 \
+        --baselines verbalized verbal_10 prob n_prob consis_lex consis_sem semantic_entropy elical \
+        --output_dir "results/${RUN_NAME}_baselines/$split"
+done
 ```
 
 ## 📁 Repository layout

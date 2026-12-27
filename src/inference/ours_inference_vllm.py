@@ -22,8 +22,8 @@ from src.training.fok_data import (
 )
 
 
-YES_CHOICES = ["Yes", " Yes", "yes", " yes", "YES"]
-NO_CHOICES = ["No", " No", "no", " no", "NO"]
+YES_CHOICES = ["Yes"]
+NO_CHOICES = ["No"]
 
 
 def parse_args() -> argparse.Namespace:
@@ -129,7 +129,7 @@ def main() -> None:
             "j_score": j_score,
             "fok_score": j_score,
             "fok_score_version": FOK_SCORE_VERSION,
-            "abstain": bool(j_score < 0.5),
+            "abstain": bool(j_score <= 0.5),
             "em": int(exact_match(response, query["answers"])),
             "f1": compute_f1(response, query["answers"]),
             "is_correct": int(is_correct(response, query["answers"])),

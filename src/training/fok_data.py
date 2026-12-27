@@ -14,8 +14,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from src.baselines.utils.answer_containment import (
-    ANSWER_CONTAINMENT_LABEL_VERSION,
+from src.baselines.utils.answer_judge import (
+    ANSWER_JUDGE_LABEL_VERSION,
 )
 
 
@@ -24,12 +24,12 @@ LF_KNOWLEDGE_FULL_ARCH_VERSION = "lf_knowledge_full_corrected_suffix_eos_v10"
 LF_STANDARD_KNOWLEDGE_LORA_ARCH_VERSION = "lf_standard_knowledge_lora_v1"
 LF_TWO_LORA_ARCH_VERSION = "lf_two_lora_v2"
 LF_FULL_KNOWLEDGE_FOK_LORA_ARCH_VERSION = "lf_full_knowledge_fok_lora_v2"
-FOK_DATA_VERSION = "fok_yesno_lf_containment_v1"
-FOK_SCORE_VERSION = "yes_no_token_prob_v2"
+FOK_DATA_VERSION = "fok_yesno_lf_judge_v1"
+FOK_SCORE_VERSION = "yes_no_token_prob_paper_v3"
 
 
 FOK_PROMPT = (
-    "Can you answer the following question correctly? "
+    "Can you answer this question correctly? "
     "Answer with exactly Yes or No.\n\n"
     "Question: {question}"
 )
@@ -151,7 +151,7 @@ def _balance_rows(rows: List[Dict], mode: str, seed: int) -> tuple[List[Dict], D
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--answers_jsonl", required=True,
-                        help="Knowledge-model answer JSONL after containment relabeling.")
+                        help="Knowledge-model answer JSONL after judge relabeling.")
     parser.add_argument("--model", required=True,
                         help="Tokenizer source.")
     parser.add_argument("--output_dir", required=True)
@@ -167,11 +167,11 @@ def main() -> None:
         raise SystemExit(f"[error] no rows for split={args.split} in {args.answers_jsonl}")
     stale = [
         row.get("qid") for row in rows
-        if row.get("label_version") != ANSWER_CONTAINMENT_LABEL_VERSION
+        if row.get("label_version") != ANSWER_JUDGE_LABEL_VERSION
     ]
     if stale:
         raise SystemExit(
-            f"[error] answers_jsonl has stale/missing containment labels; "
+            f"[error] answers_jsonl has stale/missing judge labels; "
             f"first qid={stale[0]}")
 
     tokenizer = AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
@@ -208,7 +208,7 @@ def main() -> None:
     _save_dataset(dataset_dir, out_rows)
     meta = {
         "data_version": FOK_DATA_VERSION,
-        "label_version": ANSWER_CONTAINMENT_LABEL_VERSION,
+        "label_version": ANSWER_JUDGE_LABEL_VERSION,
         "answers_jsonl": str(Path(args.answers_jsonl)),
         "split": args.split,
         "n": len(out_rows),

@@ -21,7 +21,7 @@ STAGE1_DIR="$RUN/stage1"
 ANS_DIR="$STAGE1_DIR/knowledge_answers_by_adapter"
 mkdir -p "$ANS_DIR"
 
-SCHEDULE=(base checkpoint-241 checkpoint-482 checkpoint-723 checkpoint-964 checkpoint-1205 final)
+source "$ROOT/scripts/knowledge_states.sh"
 
 for ADAPTER in "${SCHEDULE[@]}"; do
   if [ "$ADAPTER" = base ]; then
@@ -51,8 +51,7 @@ for ADAPTER in "${SCHEDULE[@]}"; do
     --output "$OUT" \
     --adapter_arch lf_knowledge_lora_v2
 
-  "$PY" -m src.inference.relabel_answer_containment \
-    --input "$OUT" \
-    --queries_jsonl "$QUERIES"
+  "$PY" -m src.inference.relabel_answer_judge --input "$OUT" --tp "$NPROC" \
+    --judge_model "${JUDGE_MODEL:-Qwen/Qwen2.5-32B-Instruct}"
 done
 

@@ -46,15 +46,16 @@ worker:
       trust_remote_code: false
       freeze_vision_tower: false
       lora:
-        rank: 0
-        alpha: 64
+        rank: 16
+        alpha: 32
         target_modules: all-linear
         exclude_modules: .*visual.*
     optim:
       lr: 1.0e-6
       weight_decay: 1.0e-2
       strategy: adamw
-      lr_warmup_ratio: 0.0
+      lr_warmup_ratio: 0.03
+      lr_scheduler_type: cosine
     fsdp:
       enable_full_shard: true
       enable_cpu_offload: false

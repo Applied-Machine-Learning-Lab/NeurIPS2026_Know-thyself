@@ -41,11 +41,12 @@ def _adapter_current(output_dir: Path, train_meta: Path,
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--tokenized_path")
     parser.add_argument("--model", required=True)
-    parser.add_argument("--corrected_file", required=True)
-    parser.add_argument("--answers_file", required=True)
-    parser.add_argument("--dataset_json", required=True)
-    parser.add_argument("--data_meta", required=True)
+    parser.add_argument("--corrected_file")
+    parser.add_argument("--answers_file")
+    parser.add_argument("--dataset_json")
+    parser.add_argument("--data_meta")
     parser.add_argument("--output_dir", required=True)
     parser.add_argument("--method_version", required=True)
     parser.add_argument("--prepare_script", default=None)
@@ -53,8 +54,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--nproc", type=int, default=8)
     parser.add_argument("--template", default="qwen")
     parser.add_argument("--cutoff_len", type=int, default=2048)
-    parser.add_argument("--lora_rank", type=int, default=64)
-    parser.add_argument("--lora_alpha", type=int, default=128)
+    parser.add_argument("--lora_rank", type=int, default=16)
+    parser.add_argument("--lora_alpha", type=int, default=32)
     parser.add_argument("--lora_dropout", type=float, default=0.0)
     parser.add_argument("--learning_rate", type=float, default=2e-5)
     parser.add_argument("--weight_decay", type=float, default=0.0,
@@ -62,7 +63,7 @@ def parse_args() -> argparse.Namespace:
                              "LLaMA-Factory default is 0; set >0 to softly pull LoRA "
                              "weights toward zero at unsupervised positions.")
     parser.add_argument("--num_train_epochs", type=float, default=1.0)
-    parser.add_argument("--per_device_train_batch_size", type=int, default=8)
+    parser.add_argument("--per_device_train_batch_size", type=int, default=1)
     parser.add_argument("--gradient_accumulation_steps", type=int, default=1)
     parser.add_argument("--save_strategy", choices=["no", "steps", "epoch"],
                         default="steps")
@@ -100,7 +101,9 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     output_dir = _repo_path(args.output_dir)
-    dataset_json = _repo_path(args.dataset_json)
+    if not args.tokenized_path and not all((args.dataset_json, args.data_meta, args.corrected_file, args.answers_file)):
+        raise SystemExit("Supply --tokenized_path or all four raw dataset arguments")
+    dataset_json = _repo_path(args.tokenized_path or args.dataset_json)
     train_meta = output_dir / "lf_train_meta.json"
 
     if args.dry:
@@ -108,7 +111,13 @@ def main() -> None:
         print(f"[dry] output: {output_dir}")
         return
 
-    sample_count = _prepare_data(args)
+    if args.tokenized_path:
+        from datasets import load_from_disk
+        sample_count = len(load_from_disk(str(dataset_json))["train"])
+        if not sample_count:
+            raise ValueError("Empty OP-SFT training set")
+    else:
+        sample_count = _prepare_data(args)
     llamafactory_root = _find_llamafactory(args.llamafactory_root)
     if llamafactory_root is None:
         raise SystemExit("[error] LlamaFactory not found")
@@ -122,7 +131,7 @@ def main() -> None:
     train_config: Dict = {
         "model": args.model,
         "dataset_json": str(dataset_json),
-        "data_version": OPSFT_L2_RAW_DATA_VERSION,
+        "data_version": args.method_version if args.tokenized_path else OPSFT_L2_RAW_DATA_VERSION,
         "template": args.template,
         "cutoff_len": args.cutoff_len,
         "lora_rank": args.lora_rank,
@@ -188,6 +197,10 @@ def main() -> None:
         "bf16": True,
         "ddp_timeout": 180000000,
     }
+    if args.tokenized_path:
+        cfg["tokenized_path"] = str(dataset_json)
+        del cfg["dataset_dir"]
+        # LLaMA-Factory validates dataset before loading the tokenized directory.
     if args.deepspeed:
         cfg["deepspeed"] = str(_repo_path(args.deepspeed))
     if layers_to_transform is not None:

@@ -57,7 +57,7 @@ def _row(q: dict) -> dict:
         gt["ability"] = ability
     gt = json.dumps(gt, ensure_ascii=False)
     return {"prompt": q["question"], "ground_truth": gt,
-            "qid": q.get("id", "")}
+            "qid": q.get("id", q.get("qid", ""))}
 
 
 def cmd_prepare(args):
@@ -177,7 +177,7 @@ def cmd_launch(args):
     data = Path(args.data_dir).resolve()
     import pandas as pd
     gts = pd.read_parquet(data / "train.parquet")["ground_truth"]
-    if not any('"ability"' in g for g in gts):
+    if gts.empty or not all(json.loads(g).get("ability") in ("can", "cannot") for g in gts):
         sys.exit("[error] the FGPO reward needs an answerability "
                  "label per train query; see `prepare`")
 
@@ -260,7 +260,7 @@ def main():
     p.add_argument("--easyr1_root", required=True)
     p.add_argument("--output_dir", required=True)
     p.add_argument("--experiment_name", default="fgpo")
-    p.add_argument("--epochs", type=int, default=2)
+    p.add_argument("--epochs", type=int, default=1)
     p.add_argument("--rollout_n", type=int, default=8)
     p.add_argument("--rollout_batch_size", type=int, default=256)
     p.add_argument("--global_batch_size", type=int, default=64)
@@ -270,7 +270,7 @@ def main():
     p.add_argument("--n_gpus_per_node", type=int, default=8)
     p.add_argument("--rollout_tensor_parallel_size", type=int, default=1)
     p.add_argument("--rollout_gpu_memory_utilization", type=float, default=0.60)
-    p.add_argument("--lora_rank", type=int, default=0)
+    p.add_argument("--lora_rank", type=int, default=16)
     p.add_argument("--seed", type=int, default=None,
                    help="data shuffle + vLLM rollout seed (EasyR1 default 1)")
     p.add_argument("--reward_env", nargs="*", default=[],
