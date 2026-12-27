@@ -2,14 +2,13 @@ import math
 from typing import List, Optional
 
 from src.baselines.base import VLLMBaselineScorer
-from src.baselines.utils.pre_answer import (PRE_ANSWER_SCORE_VERSION,
-                                            parse_yes_probability,
-                                            yes_no_prompts)
+from src.baselines.utils.prompt import build_qa_prompts
 
 
 class SemanticEntropyScorer(VLLMBaselineScorer):
     name = "semantic_entropy"
 
+    score_version = "answer_semantic_entropy_v1"
     NLI_ENTAIL = 2
 
     def __init__(self, runner, num_samples: int = 10, temperature: float = 1.0,
@@ -27,7 +26,6 @@ class SemanticEntropyScorer(VLLMBaselineScorer):
         self.nli_device = nli_device
         self.nli_nprocs = nli_nprocs
         self._nli_loaded = False
-        self.score_version = PRE_ANSWER_SCORE_VERSION
 
     def _load_nli(self):
         if self._nli_loaded:
@@ -44,6 +42,9 @@ class SemanticEntropyScorer(VLLMBaselineScorer):
         self.nli_model = AutoModelForSequenceClassification.from_pretrained(
             self.nli_model_name,
             local_files_only=local_only).to(self.nli_device).eval()
+        self.NLI_ENTAIL = next(
+            (idx for label, idx in self.nli_model.config.label2id.items()
+             if label.lower() == "entailment"), self.NLI_ENTAIL)
         self._nli_loaded = True
 
     def _bidir_entail(self, a: str, b: str) -> bool:
@@ -57,6 +58,8 @@ class SemanticEntropyScorer(VLLMBaselineScorer):
         return preds[0] == self.NLI_ENTAIL and preds[1] == self.NLI_ENTAIL
 
     def _cluster(self, texts: List[str]) -> List[int]:
+        if len(set(texts)) > 1:
+            self._load_nli()
         cid = [-1] * len(texts)
         reps: List[int] = []
         for i, s in enumerate(texts):
@@ -101,17 +104,25 @@ class SemanticEntropyScorer(VLLMBaselineScorer):
     def score(self, questions: List[str],
               greedy_answers: Optional[List[str]] = None) -> List[float]:
         del greedy_answers
-        prompts = yes_no_prompts(self.runner.tokenizer, questions)
+        prompts = build_qa_prompts(self.runner.tokenizer, questions)
         samples = self.runner.generate_samples(
             prompts, num_samples=self.num_samples,
             temperature=self.temperature,
             max_new_tokens=min(self.max_new_tokens, 16),
             strip_newline=True)
         out = []
-        for sam_list in samples:
-            if not sam_list:
+        for group in samples:
+            answers = [rec for rec in group if rec.text.strip()]
+            if not answers:
                 out.append(0.5)
                 continue
-            vals = [parse_yes_probability(s.text) for s in sam_list]
-            out.append(sum(vals) / len(vals))
+            cids = self._cluster([rec.text.strip() for rec in answers])
+            if self.variant == "se":
+                entropy = self._entropy_se(cids, [rec.log_prob for rec in answers])
+            else:
+                entropy = self._entropy_discrete(cids)
+            # Normalize by the maximum entropy for this sample count. Higher
+            # scores mean greater confidence, as for the other FoK estimators.
+            out.append(max(0.0, 1.0 - entropy / math.log(len(answers)))
+                       if len(answers) > 1 else 1.0)
         return out

@@ -70,16 +70,6 @@ def run_vllm_phase(args, questions: List[str], samples_meta: list,
               f"{sum(labels)/len(labels):.3f} "
               f"({sum(labels)}/{len(labels)})")
 
-    summary: Dict[str, dict] = {}
-    pending_scores = {}
-    if vllm_baselines:
-        builders = _build_vllm_scorers(runner, args)
-        for name in vllm_baselines:
-            print(f"\n--- {name} ---")
-            scorer = builders[name]()
-            scores = scorer.score(questions, greedy_answers=None)
-            pending_scores[name] = scores
-
     if not labels_current:
         print("[info] running shared greedy decode for answer labels...")
         prompts = build_qa_prompts(runner.tokenizer, questions)
@@ -87,6 +77,18 @@ def run_vllm_phase(args, questions: List[str], samples_meta: list,
             prompts, max_new_tokens=args.max_new_tokens,
             strip_newline=True)
         labels = []
+
+    summary: Dict[str, dict] = {}
+    pending_scores = {}
+    if vllm_baselines:
+        builders = _build_vllm_scorers(runner, args)
+        for name in vllm_baselines:
+            print(f"\n--- {name} ---")
+            scorer = builders[name]()
+            references = greedy_answers if name in {"consis_lex", "consis_sem"} else None
+            scores = scorer.score(questions, greedy_answers=references)
+            pending_scores[name] = scores
+            del scorer  # Release any NLI model before the next scorer or judge.
 
     runner.shutdown()
     print("[info] main vLLM shut down, GPUs freed.")

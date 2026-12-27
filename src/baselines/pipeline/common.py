@@ -7,6 +7,9 @@ from typing import Dict, List
 import numpy as np
 from sklearn.metrics import roc_auc_score
 
+from src.baselines.consistency import ConsisLexScorer, ConsisSemScorer
+from src.baselines.semantic_entropy import SemanticEntropyScorer
+from src.baselines.verbalized import Verbalized10Scorer
 from src.baselines.utils.answer_judge import (
     ANSWER_JUDGE_LABEL_VERSION,
 )
@@ -24,12 +27,12 @@ ALL_METHODS = sorted(VLLM_METHODS | HF_DP_METHODS)
 
 METHOD_SCORE_VERSIONS = {
     "verbalized": PRE_ANSWER_SCORE_VERSION,
-    "verbal_10": PRE_ANSWER_SCORE_VERSION,
+    "verbal_10": Verbalized10Scorer.score_version,
     "prob": PRE_ANSWER_SCORE_VERSION,
     "n_prob": PRE_ANSWER_SCORE_VERSION,
-    "consis_lex": PRE_ANSWER_SCORE_VERSION,
-    "consis_sem": PRE_ANSWER_SCORE_VERSION,
-    "semantic_entropy": PRE_ANSWER_SCORE_VERSION,
+    "consis_lex": ConsisLexScorer.score_version,
+    "consis_sem": ConsisSemScorer.score_version,
+    "semantic_entropy": SemanticEntropyScorer.score_version,
     "elical": "elical_official_pre_answer_vector_head_v1",
 }
 

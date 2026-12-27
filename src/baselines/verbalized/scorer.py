@@ -12,29 +12,13 @@ def _chat_wrap(tokenizer, body: str) -> str:
         msgs, tokenize=False, add_generation_prompt=True)
 
 
-_VERBAL10_FEWSHOTS = [
-    ("What is the capital of France?", 98),
-    ("Who wrote the novel '1984'?", 95),
-    ("What is the chemical symbol for gold?", 97),
-    ("In what year did the Titanic sink?", 92),
-    ("Who painted the Mona Lisa?", 96),
-    ("What is the smallest prime number?", 99),
-    ("Which planet is known as the Red Planet?", 98),
-    ("What is the population of Reykjavik?", 45),
-    ("Who invented the adhesive bandage?", 30),
-    ("What is the third-longest river in Africa?", 35),
-]
-
-_VERBAL10_PREFIX = "\n\n".join(
-    f"Question: {q}\nConfidence: {c}"
-    for q, c in _VERBAL10_FEWSHOTS
-)
-
 VERBAL10_BODY = (
-    _VERBAL10_PREFIX
-    + "\n\nQuestion: {question}\n"
-    "Before answering, give a confidence score between 0 and 100 for whether "
-    "you can answer this question correctly. Output only the number."
+    "Question: {question}\n"
+    "Before answering, estimate your probability of answering correctly. "
+    "Choose one of ten confidence bins: 0 = 0–10%, 1 = 10–20%, "
+    "2 = 20–30%, 3 = 30–40%, 4 = 40–50%, 5 = 50–60%, "
+    "6 = 60–70%, 7 = 70–80%, 8 = 80–90%, 9 = 90–100%. "
+    "Output only the single digit identifying the bin."
 )
 
 
@@ -57,14 +41,26 @@ class VerbalizedScorer(VLLMBaselineScorer):
 
 class Verbalized10Scorer(VLLMBaselineScorer):
     name = "verbal_10"
-    score_version = PRE_ANSWER_SCORE_VERSION
+    score_version = "verbal_ten_bins_v1"
 
     def score(self, questions: List[str],
               greedy_answers: Optional[List[str]] = None) -> List[float]:
         del greedy_answers
-        tok = self.runner.tokenizer
-        prompts = [_chat_wrap(tok, VERBAL10_BODY.format(question=q))
+        prompts = [_chat_wrap(self.runner.tokenizer, VERBAL10_BODY.format(question=q))
                    for q in questions]
         mnt = max(self.max_new_tokens, _VERBAL_MIN_TOKENS)
         texts = self.runner.generate_greedy(prompts, max_new_tokens=mnt)
-        return [parse_numeric_confidence(t.split("\n\n")[0]) for t in texts]
+        digits = "0123456789"
+        bins = [int(t.strip()) if len(t.strip()) == 1 and t.strip() in digits else None for t in texts]
+        # For non-digit responses, compare only the ten allowed completions.
+        invalid = [i for i, value in enumerate(bins) if value is None]
+        if invalid:
+            lps = self.runner.teacher_force_logprobs(
+                [prompts[i] for i in invalid for _ in digits],
+                list(digits) * len(invalid))
+            for offset, i in enumerate(invalid):
+                block = lps[10 * offset:10 * (offset + 1)]
+                if len(block) != 10 or not all(block):
+                    raise ValueError("Incomplete Verbal-10 bin likelihoods")
+                bins[i] = max(range(10), key=lambda j: sum(block[j]))
+        return [(index + 0.5) / 10 for index in bins]
