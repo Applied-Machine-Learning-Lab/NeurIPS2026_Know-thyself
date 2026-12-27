@@ -60,7 +60,6 @@ def compute_threshold_metrics(scores: List[float], labels: List[int],
 
 
 def paper_metrics(scores, labels):
-    """Paper §4.1. A single-class split has no defined AUROC or signed Bias."""
     tm = compute_threshold_metrics(scores, labels, 0.5)
     pos, neg = tm["tp"] + tm["fn"], tm["tn"] + tm["fp"]
     ill = tm["fp"] / neg if neg else None

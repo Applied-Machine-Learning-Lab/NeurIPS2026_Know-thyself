@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Standard gold-answer SFT on the same update questions as OP-SFT.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 RUN="runs/${RUN_NAME:-Qwen2_5_7B_Instruct}"

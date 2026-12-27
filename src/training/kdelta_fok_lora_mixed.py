@@ -219,7 +219,6 @@ def _pad_batch(rows: List[dict], pad_id: int, device: torch.device) -> Dict[str,
 
 
 def _loss(logits: torch.Tensor, labels: torch.Tensor, choice_ids: torch.Tensor):
-    """Equations 4–5. Each question contributes one normalized No/Yes decision."""
     rows, positions = labels.ne(-100).nonzero(as_tuple=True)
     if rows.numel() != labels.shape[0] or not torch.equal(
             rows, torch.arange(labels.shape[0], device=rows.device)) or (positions == 0).any():

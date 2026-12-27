@@ -88,7 +88,7 @@ def run_vllm_phase(args, questions: List[str], samples_meta: list,
             references = greedy_answers if name in {"consis_lex", "consis_sem"} else None
             scores = scorer.score(questions, greedy_answers=references)
             pending_scores[name] = scores
-            del scorer  # Release any NLI model before the next scorer or judge.
+            del scorer
 
     runner.shutdown()
     print("[info] main vLLM shut down, GPUs freed.")

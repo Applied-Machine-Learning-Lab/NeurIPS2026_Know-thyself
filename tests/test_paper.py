@@ -1,4 +1,3 @@
-"""CPU checks for the paper's training objective and evaluation metrics."""
 import unittest
 from unittest.mock import patch
 
@@ -37,7 +36,7 @@ class PaperTests(unittest.TestCase):
     def test_yes_no_normalization(self):
         logits = torch.zeros(3, 3, 5, requires_grad=True)
         with torch.no_grad():
-            logits[:, :, 4] = 100  # An unrelated vocabulary token
+            logits[:, :, 4] = 100
             logits[:, 0, 2] = torch.log(torch.tensor(3.0))
         labels = torch.tensor([[-100, 2, -100], [-100, 2, -100], [-100, 1, -100]])
         loss = kdelta._loss(logits, labels, torch.tensor([1, 2]))

@@ -200,7 +200,6 @@ def main() -> None:
     if args.tokenized_path:
         cfg["tokenized_path"] = str(dataset_json)
         del cfg["dataset_dir"]
-        # LLaMA-Factory validates dataset before loading the tokenized directory.
     if args.deepspeed:
         cfg["deepspeed"] = str(_repo_path(args.deepspeed))
     if layers_to_transform is not None:

@@ -52,7 +52,6 @@ STAGE3_FINAL="$STAGE3_DIR/final_model"
 OUT_DIR="$RESULT_ROOT/${RUN_NAME}_stage3"
 OUT_JSONL="$OUT_DIR/ours_stage3.jsonl"
 
-# Reconstruct the frozen pre-FGPO model and its question-level targets.
 if [[ -z "${INIT_MODEL:-}" ]]; then
   "$PY" -m src.training.merge_lora --base_model "$MODEL" \
     --adapter "$RUN/stage1/knowledge_lora" --output_dir "$RUN/stage1/merged_model"
@@ -204,7 +203,6 @@ PY
   --gpu_memory_utilization 0.90 \
   --max_new_tokens "$STAGE3_MAX_RESPONSE_LEN"
 
-# Compute the paper's direct judgment metrics separately from structured responses.
 MODEL="$STAGE3_FINAL" RUN_NAME="$RUN_NAME" NPROC="$NPROC" \
   bash scripts/eval_direct.sh "$OUT_DIR/direct"
 echo "[done] stage3 result: $OUT_JSONL"

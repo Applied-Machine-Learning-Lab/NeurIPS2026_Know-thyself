@@ -610,7 +610,6 @@ def stage_build_tokenized_dataset(
 
             force_stop_label = False
             if label_policy == "answer_only":
-                # Eq. 1: keep the sampled context and supervise only the answer span.
                 span = row.get("repair_span")
                 if repair["is_correct"] and span is None and answer_present is not None:
                     before, matched, _ = answer_present

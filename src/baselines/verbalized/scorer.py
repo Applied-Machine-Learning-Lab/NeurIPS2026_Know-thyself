@@ -52,7 +52,6 @@ class Verbalized10Scorer(VLLMBaselineScorer):
         texts = self.runner.generate_greedy(prompts, max_new_tokens=mnt)
         digits = "0123456789"
         bins = [int(t.strip()) if len(t.strip()) == 1 and t.strip() in digits else None for t in texts]
-        # For non-digit responses, compare only the ten allowed completions.
         invalid = [i for i, value in enumerate(bins) if value is None]
         if invalid:
             lps = self.runner.teacher_force_logprobs(

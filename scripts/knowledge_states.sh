@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Sourced by all three consumers of the OP-SFT trajectory.
 SCHEDULE=(base)
 while read -r step; do
   SCHEDULE+=("checkpoint-$step")

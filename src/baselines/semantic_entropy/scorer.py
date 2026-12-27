@@ -121,8 +121,6 @@ class SemanticEntropyScorer(VLLMBaselineScorer):
                 entropy = self._entropy_se(cids, [rec.log_prob for rec in answers])
             else:
                 entropy = self._entropy_discrete(cids)
-            # Normalize by the maximum entropy for this sample count. Higher
-            # scores mean greater confidence, as for the other FoK estimators.
             out.append(max(0.0, 1.0 - entropy / math.log(len(answers)))
                        if len(answers) > 1 else 1.0)
         return out
